@@ -50,5 +50,25 @@ sed -i 's/inputs\.upload_icons || inputs\.open_pr == .true./inputs.upload_icons/
 if grep -Eq 'inputs\.upload_icons \|\| inputs\.open_pr' "$work/core.yml"; then echo "FAIL planted: upload condition change not caught"; fail=1
 else echo "ok   planted (icons upload narrowed): caught"; fi
 
+# The requirement images come from the registry now: the core pulls them and the
+# callers pass the digest pin through. A caller that drops it silently runs latest.
+check "core pulls the requirement images" "yes" \
+  "$(grep -Eq 'docker pull -q "[$]REQ_IMAGES' "$core" && echo yes || echo no)"
+check "core no longer builds the requirement images" "no" \
+  "$(grep -Eq 'docker build .*amcheck-req' "$core" && echo yes || echo no)"
+pinning() {  # pinning <dir> -> number of callers passing req_images_tag
+  local d=$1 f n=0
+  for f in "$d"/*.yml; do
+    grep -q '_amcheck-core.yml' "$f" || continue
+    grep -Eq '^ +req_images_tag: \$\{\{ inputs\.req_images_tag' "$f" && n=$((n + 1))
+  done
+  echo "$n"
+}
+pp=$(pinning "$dir")
+check "every caller passes req_images_tag ($pp of $c)" "$c" "$pp"
+# planted: the pin removed from a caller must be caught
+sed -i '/req_images_tag: \${{ inputs.req_images_tag/d' "$work/wf/AMCHECK.yml"
+if [ "$(pinning "$work/wf")" -lt "$c" ]; then echo "ok   planted (req_images_tag removed): caught"; else echo "FAIL planted: req_images_tag removal not caught"; fail=1; fi
+
 [ "$fail" -eq 0 ] && echo "all open_pr wiring tests passed"
 exit "$fail"
